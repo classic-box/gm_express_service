@@ -19,7 +19,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::config::{Config, Mode};
+use crate::config::Config;
 
 const MAX_TOKEN_PAIRS: usize = 2048;
 
@@ -29,13 +29,8 @@ struct Registration {
 	expires: Instant,
 }
 
-enum Content {
-	Disk(Arc<fs::File>),
-	Memory(Bytes),
-}
-
 pub struct Transfer {
-	content: Content,
+	file: fs::File,
 	pub size: usize,
 	expires: Instant,
 	// Keep space charged until the last reader releases the payload, even after expiry.
@@ -66,7 +61,6 @@ pub struct Store {
 	transfers: Mutex<HashMap<Uuid, Arc<Transfer>>>,
 	slots: Arc<Semaphore>,
 	disk: Arc<Semaphore>,
-	memory: Arc<Semaphore>,
 	uploads: Arc<Semaphore>,
 	downloads: Arc<Semaphore>,
 	received: AtomicU64,
@@ -83,7 +77,6 @@ impl Store {
 			transfers: Mutex::default(),
 			slots: Arc::new(Semaphore::new(config.max_files)),
 			disk: Arc::new(Semaphore::new(config.max_disk_bytes)),
-			memory: Arc::new(Semaphore::new(config.max_memory_bytes)),
 			uploads: Arc::new(Semaphore::new(config.max_uploads)),
 			downloads: Arc::new(Semaphore::new(config.max_downloads)),
 			received: AtomicU64::default(),
@@ -184,28 +177,16 @@ impl Store {
 			.try_acquire_owned()
 			.map_err(|_| Error::Full)?;
 		let length = length.map(|n| n as usize);
-		let memory = length
-			.filter(|&n| self.config.mode == Mode::Hybrid && n <= self.config.memory_threshold)
-			.and_then(|n| self.memory.clone().try_acquire_many_owned(n as u32).ok());
+		let mut space = self.reserve_disk(length.unwrap_or(0))?;
 
 		// Anonymous files are automatically unlinked, including on disconnect or process exit.
-		let mut bytes = Vec::new();
-		let (mut space, mut writer) = if let Some(space) = memory {
-			bytes.reserve_exact(space.num_permits());
-			(space, None)
-		} else {
-			let space = self.reserve_disk(length.unwrap_or(0))?;
-			let dir = self.config.data_dir.clone();
-			let file = spawn_blocking(move || tempfile::tempfile_in(dir))
-				.await
-				.map_err(io::Error::other)??;
-			let mut file = tokio::fs::File::from_std(file);
-			file.set_max_buf_size(self.config.buffer_bytes);
-			(
-				space,
-				Some(BufWriter::with_capacity(self.config.buffer_bytes, file)),
-			)
-		};
+		let dir = self.config.data_dir.clone();
+		let file = spawn_blocking(move || tempfile::tempfile_in(dir))
+			.await
+			.map_err(io::Error::other)??;
+		let mut file = tokio::fs::File::from_std(file);
+		file.set_max_buf_size(self.config.buffer_bytes);
+		let mut writer = BufWriter::with_capacity(self.config.buffer_bytes, file);
 
 		let mut chunks = body.into_data_stream();
 		let mut size = 0usize;
@@ -219,28 +200,19 @@ impl Store {
 			if length.is_some_and(|n| size > n) {
 				return Err(Error::BadBody);
 			}
-			if let Some(file) = &mut writer {
-				// For chunked uploads, reserve each chunk before writing it.
-				if length.is_none() {
-					space.merge(self.reserve_disk(chunk.len())?);
-				}
-				file.write_all(&chunk).await?;
-			} else {
-				bytes.extend_from_slice(&chunk);
+			// For chunked uploads, reserve each chunk before writing it.
+			if length.is_none() {
+				space.merge(self.reserve_disk(chunk.len())?);
 			}
+			writer.write_all(&chunk).await?;
 		}
 		if length.is_some_and(|n| size != n) {
 			return Err(Error::BadBody);
 		}
-		let content = if let Some(mut writer) = writer {
-			writer.flush().await?;
-			Content::Disk(Arc::new(writer.into_inner().into_std().await))
-		} else {
-			Content::Memory(bytes.into())
-		};
+		writer.flush().await?;
 		let id = Uuid::new_v4();
 		let transfer = Transfer {
-			content,
+			file: writer.into_inner().into_std().await,
 			size,
 			expires: Instant::now() + self.config.expiration,
 			_space: space,
@@ -272,13 +244,8 @@ impl Store {
 				}
 				let block = range.start..range.end.min(range.start + store.config.buffer_bytes);
 				range.start = block.end;
-				let bytes = match &transfer.content {
-					Content::Memory(bytes) => bytes.slice(block),
-					Content::Disk(file) => {
-						let file = file.clone();
-						spawn_blocking(move || read_block(&file, block)).await??
-					}
-				};
+				let reader = transfer.clone();
+				let bytes = spawn_blocking(move || read_block(&reader.file, block)).await??;
 				store.sent.fetch_add(bytes.len() as u64, Relaxed);
 				Ok(Some((bytes, (store, transfer, range, permit))))
 			},
@@ -289,7 +256,7 @@ impl Store {
 		let status = tokio::fs::read_to_string("/proc/self/status")
 			.await
 			.unwrap_or_default();
-		let memory_bytes = |field: &str| {
+		let proc_bytes = |field: &str| {
 			let line = status.lines().find(|line| line.starts_with(field))?;
 			let kib = line.split_whitespace().nth(1)?.parse::<u64>().ok()?;
 			Some(kib * 1024)
@@ -313,13 +280,12 @@ impl Store {
 			"transfers": transfers,
 			"tokens": tokens,
 			"disk_bytes": self.config.max_disk_bytes - self.disk.available_permits(),
-			"memory_bytes": self.config.max_memory_bytes - self.memory.available_permits(),
 			"active_uploads": self.config.max_uploads - self.uploads.available_permits(),
 			"active_downloads": self.config.max_downloads - self.downloads.available_permits(),
 			"received_bytes": self.received.load(Relaxed),
 			"sent_bytes": self.sent.load(Relaxed),
-			"rss_bytes": memory_bytes("VmRSS:"),
-			"peak_rss_bytes": memory_bytes("VmHWM:"),
+			"rss_bytes": proc_bytes("VmRSS:"),
+			"peak_rss_bytes": proc_bytes("VmHWM:"),
 		})
 	}
 }

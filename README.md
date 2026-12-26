@@ -29,15 +29,15 @@ Restarts clear all transfers and tokens, so it's best to update just before a ma
 
 ## Storage and limits
 
-The default `disk` mode streams uploads to temporary files in a Docker volume. On Linux, these files won't show up in `ls` or `du`. Each one stays open until it expires and the last download finishes.
+The service streams each upload to a temporary file. Docker stores these files in a volume by default. Linux handles caching, so multiple players can download the same file without necessarily reading it from disk each time.
+
+The files are anonymous and won't show up in `ls` or `du` on Linux. Cleanup closes each file once it expires and the last download finishes.
 
 To keep uploads on a specific drive, set `GM_EXPRESS_DATA_DIR` to an absolute path on the host. Create the directory first so the container can write to it:
 
 ```sh
 sudo install -d -o 10001 -g 10001 -m 0700 /srv/gm-express/data
 ```
-
-Set `GM_EXPRESS_STORAGE=hybrid` to keep small uploads in RAM. The service falls back to disk if the upload is too large, the RAM budget is full, or the request has no `Content-Length` header.
 
 Uploads expire after 5 minutes, but [the addon can reuse an ID for 15 minutes](https://github.com/CFC-Servers/gm_express/blob/main/lua/gm_express/sh_helpers.lua). If you get a `404` when sending the same data again, try `GM_EXPRESS_EXPIRATION=1200` and allow enough disk space for 20 minutes of uploads.
 
@@ -51,10 +51,8 @@ In [`.env`](.env), enter times in seconds and sizes in bytes. `GM_EXPRESS_CONTAI
 | `GM_EXPRESS_UPLOAD_TIMEOUT` | 5 min | Time allowed to finish an upload |
 | `GM_EXPRESS_MAX_DATA_BYTES` | 24 MiB | Maximum upload size |
 | `GM_EXPRESS_MAX_DISK_BYTES` | 5 GiB | Disk quota, including uploads in progress |
-| `GM_EXPRESS_MAX_FILES` | 4096 | Total transfers, including uploads in progress and transfers in RAM |
+| `GM_EXPRESS_MAX_FILES` | 4096 | Total transfers, including uploads in progress |
 | `GM_EXPRESS_BUFFER_BYTES` | 64 KiB | I/O block size |
-| `GM_EXPRESS_MAX_MEMORY_BYTES` | 64 MiB | RAM for stored data in hybrid mode |
-| `GM_EXPRESS_MEMORY_THRESHOLD` | 256 KiB | Largest upload eligible for RAM storage |
 | `GM_EXPRESS_MAX_UPLOADS` | 32 | Concurrent uploads |
 | `GM_EXPRESS_MAX_DOWNLOADS` | 128 | Concurrent downloads |
 | `GM_EXPRESS_CONTAINER_MEMORY` | 512 MiB | Docker memory limit, including the Linux page cache |

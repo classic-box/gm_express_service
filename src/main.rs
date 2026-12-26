@@ -19,9 +19,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let store = Store::new(config)?;
 	store.start_cleanup();
 	eprintln!(
-		"gm_express listening on {}, storage: {:?} ({})",
+		"gm_express listening on {}, storage: {}",
 		listener.local_addr()?,
-		store.config.mode,
 		store.config.data_dir.display()
 	);
 	axum::serve(

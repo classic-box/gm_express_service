@@ -7,16 +7,9 @@ use std::{
 
 use tokio::sync::Semaphore;
 
-#[derive(Debug, PartialEq)]
-pub enum Mode {
-	Disk,
-	Hybrid,
-}
-
 pub struct Config {
 	pub listen: SocketAddr,
 	pub allowed_ips: Vec<IpAddr>,
-	pub mode: Mode,
 	pub data_dir: PathBuf,
 	pub expiration: Duration,
 	pub token_expiration: Duration,
@@ -24,8 +17,6 @@ pub struct Config {
 	pub upload_timeout: Duration,
 	pub max_data_bytes: usize,
 	pub max_disk_bytes: usize,
-	pub max_memory_bytes: usize,
-	pub memory_threshold: usize,
 	pub max_files: usize,
 	pub max_uploads: usize,
 	pub max_downloads: usize,
@@ -66,11 +57,6 @@ impl Config {
 					.map_err(|_| "GM_EXPRESS_ALLOWED_IPS must be a comma-separated list of IPs")
 			})
 			.collect::<Result<_, _>>()?;
-		let mode = match value("GM_EXPRESS_STORAGE", "disk").as_str() {
-			"disk" => Mode::Disk,
-			"hybrid" => Mode::Hybrid,
-			_ => return Err("GM_EXPRESS_STORAGE must be disk or hybrid".into()),
-		};
 		let max_data_bytes = positive("GM_EXPRESS_MAX_DATA_BYTES", 24 * 1024 * 1024)?;
 		if max_data_bytes > u32::MAX as usize {
 			return Err("GM_EXPRESS_MAX_DATA_BYTES exceeds 4294967295".into());
@@ -82,7 +68,6 @@ impl Config {
 		Ok(Self {
 			listen: SocketAddr::new(host, port),
 			allowed_ips,
-			mode,
 			data_dir: value("GM_EXPRESS_DATA_DIR", "data").into(),
 			expiration: seconds("GM_EXPRESS_EXPIRATION", 300)?,
 			token_expiration: seconds("GM_EXPRESS_TOKEN_EXPIRATION", 86400)?,
@@ -90,8 +75,6 @@ impl Config {
 			upload_timeout: seconds("GM_EXPRESS_UPLOAD_TIMEOUT", 300)?,
 			max_data_bytes,
 			max_disk_bytes: positive("GM_EXPRESS_MAX_DISK_BYTES", 5 * 1024 * 1024 * 1024)?,
-			max_memory_bytes: positive("GM_EXPRESS_MAX_MEMORY_BYTES", 64 * 1024 * 1024)?,
-			memory_threshold: positive("GM_EXPRESS_MEMORY_THRESHOLD", 256 * 1024)?,
 			max_files: positive("GM_EXPRESS_MAX_FILES", 4096)?,
 			max_uploads: positive("GM_EXPRESS_MAX_UPLOADS", 32)?,
 			max_downloads: positive("GM_EXPRESS_MAX_DOWNLOADS", 128)?,

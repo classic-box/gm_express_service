@@ -14,11 +14,7 @@ use tokio::time::{advance, pause};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::{
-	config::{Config, Mode},
-	http,
-	storage::Store,
-};
+use crate::{config::Config, http, storage::Store};
 
 const GAME_SERVER: &str = "194.147.90.27:38001";
 
@@ -82,7 +78,7 @@ async fn json_body(response: Response) -> Value {
 #[test]
 fn invalid_configuration_is_rejected() {
 	for (key, value) in [
-		("GM_EXPRESS_STORAGE", "unknown"),
+		("GM_EXPRESS_MAX_DISK_BYTES", "0"),
 		("GM_EXPRESS_ALLOWED_IPS", ""),
 		("GM_EXPRESS_ALLOWED_IPS", "127.0.0.1,any"),
 		("GM_EXPRESS_CLEANUP_INTERVAL", "0"),
@@ -144,7 +140,6 @@ async fn server_and_client_can_exchange_binary_messages_in_both_directions() {
 	let stats = json_body(app.get("/v1/stats").await).await;
 	assert_eq!(stats["tokens"], 2);
 	assert_eq!(stats["disk_bytes"], 16);
-	assert_eq!(stats["memory_bytes"], 0);
 	assert_eq!(stats["sent_bytes"], 16);
 	assert_eq!(stats["received_bytes"], 16);
 }
@@ -208,19 +203,14 @@ async fn failed_and_chunked_uploads_cannot_exceed_or_leak_quota() {
 }
 
 #[tokio::test]
-async fn hybrid_mode_falls_back_to_disk_when_memory_is_full() {
-	let app = App::new(|c| {
-		c.mode = Mode::Hybrid;
-		c.memory_threshold = 3;
-		c.max_memory_bytes = 4;
-	});
+async fn small_uploads_share_the_disk_quota() {
+	let app = App::new(|c| c.max_disk_bytes = 5);
 	let token = app.store.register().0.to_string();
 	let id = app.put(&token, b"abc").await;
 	app.put(&token, b"de").await;
-	app.put(&token, b"longer").await;
-	let stats = app.store.stats().await;
-	assert_eq!(stats["memory_bytes"], 3);
-	assert_eq!(stats["disk_bytes"], 8);
+	let extra = Request::post(format!("/v1/write/{token}")).header(header::CONTENT_LENGTH, "1");
+	assert_eq!(app.send(extra, "x").await.status(), 507);
+	assert_eq!(app.store.stats().await["disk_bytes"], 5);
 	assert_eq!(
 		bytes(app.get(&format!("/v1/read/{token}/{id}")).await).await,
 		"abc"
