@@ -1,86 +1,91 @@
-# Express Service
-<p align="left">
-    <a href="https://discord.gg/5JUqZjzmYJ" alt="Discord Invite"><img src="https://img.shields.io/discord/981394195812085770?label=Support&logo=discord&logoColor=white" /></a>
-</p>
+# gm_express_service
 
-This is the backend web project that supports the [GMod Express Addon](https://github.com/cfc-Servers/gm_express).
+A self-hosted Rust backend for [gm_express](https://github.com/CFC-Servers/gm_express). When you broadcast a message in Garry's Mod, the game server uploads it once. Each player gets a transfer ID and downloads a copy from here.
 
-## Deploy your own
+## Setup
 
-<details>
-<summary><h3>Deploy on Cloudflare :cloud:</h3></summary>
-<br>
-It's super straightforward to run your own Express instance on Cloudflare!
+In [`.env`](.env), set `GM_EXPRESS_ALLOWED_IPS` to the IP your game server connects from. For multiple servers, separate the addresses with commas.
 
-It should only take a couple of minutes, just click this button! (more instructions below):
-
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button?paid=true)](https://deploy.workers.cloudflare.com/?url=https://github.com/CFC-Servers/gm_express_service&paid=true)
-
-
-### When it asks you to make a new API Token, be sure you select the "Edit Cloudflare Workers" template:
-![chrome_88omaNQrgW](https://user-images.githubusercontent.com/7936439/202330035-96062125-2b33-4222-ab9b-9c3b25bde666.png)
-
-### Then, set the Account Resources and Zone Resources to "All accounts" and "All zones" respectively:
-![chrome_S79PHew0KS](https://user-images.githubusercontent.com/7936439/202330090-0bcbd1ca-33d9-4d53-8b23-1d6a48f4324f.png)
-
-### Click "Continue to summary"
-![chrome_KGNhnsgTi7](https://user-images.githubusercontent.com/7936439/202330183-6a64cf40-acaa-4d96-b9a1-b43138b32719.png)
-
-### Click "Create Token"
-![chrome_YB68lnT9rj](https://user-images.githubusercontent.com/7936439/202330225-0faeb3ed-2299-4845-901d-17ba5e4e76da.png)
-
-### Copy your API Token into the setup page
-![chrome_HxAtd02BXx](https://user-images.githubusercontent.com/7936439/202330247-8872dfcd-e16f-446a-9ea2-68c4384eed5c.png)
-
-![chrome_5xgZ8Z0zRg](https://user-images.githubusercontent.com/7936439/202330307-8756142d-42e5-4e85-919a-1e4c335afff3.png)
-
-</details>
-
-<details>
-<summary><h3>Self-Hosted :passenger_ship:</h3></summary>
-<br>
-
-The Express Service comes out-of-the-box ready to self-host.
-
-The included `docker-compose.yml` has everything you need to get started. All you need is [Docker Compose](https://docs.docker.com/compose/install/).
-
-Once you clone the repository, you just start it with Compose:
-```bash
-docker compose up --build -d
+```sh
+docker compose up -d --build
 ```
 
-The Express Service will (by default) be available at both `127.0.0.1:3000` and your public IP, port 3000.
+By default, Docker publishes port `3000` on all interfaces. You can change this with `API_HOST` and `API_PORT`.
 
-You can change the address that Express binds to by changing the `API_HOST`/`API_PORT` settings in the `.env` file.
-For example, if you were going to serve Express from behind a Reverse Proxy, you might want to set `API_HOST=127.0.0.1`.
-</details>
+Point the addon at your service in `server.cfg`. Use a hostname and port without `http://`:
 
----
-
-### Configuring the addon for self-hosting
-If you host your own Express instance, you'll need to change a couple of convars.
-
-<br>
-
-#### **`express_domain`**
-This convar tells both the Server _and_ Client what domain they can find Express at. By default, it's `gmod.express` - the public & free Express instance.
-
-If you run Express from Cloudflare, you'll need to update this convar with whatever your Cloudflare Worker URL is.
-By default it's a `*.workers.dev` domain, but if you configure it to use one of your domains, you'll of course want to set that instead.
-
-<br>
-
-#### **`express_domain_cl`**
-This convar lets you set a specific domains for Clients. If you leave it empty, both Server and Client will use `express_domain`.
-
-This convar is useful if you self-host Express on the same machine that runs your Garry's Mod server. In that setup, you'll want to do something like this:
-```
-# Tell the server to find Express locally
-# (me.cfc.gg redirects to 127.0.0.1 to get around Gmod's localhost HTTP restrictions)
-express_domain "me.cfc.gg:3000"
-
-# Tell the clients to find it at your server's public IP (or, ideally, HTTPS-ready Domain)
-express_domain_cl "23.227.174.90:3000"
+```cfg
+express_domain "express.example.org:3000"
+express_domain_cl ""
 ```
 
-If you host on Cloudflare, you should leave this convar empty (`express_domain_cl ""`)
+Leave `express_domain_cl` empty if players can use the same address. If your game server connects over a private network, put the public hostname in `express_domain_cl`. Both addresses must point to the same instance.
+
+### Updates and restarts
+
+Run the same Compose command after pulling changes. If you only edited `.env`, you can skip `--build`.
+
+Restarts clear all transfers and tokens, so it's best to update just before a map change. If you restart mid-game, run `lua_run express.Register()` in the GMod server console to get fresh tokens. Cached transfer IDs will still be invalid.
+
+## Storage and limits
+
+The default `disk` mode streams uploads to temporary files in a Docker volume. On Linux, these files won't show up in `ls` or `du`. Each one stays open until it expires and the last download finishes.
+
+To keep uploads on a specific drive, set `GM_EXPRESS_DATA_DIR` to an absolute path on the host. Create the directory first so the container can write to it:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 0700 /srv/gm-express/data
+```
+
+Set `GM_EXPRESS_STORAGE=hybrid` to keep small uploads in RAM. The service falls back to disk if the upload is too large, the RAM budget is full, or the request has no `Content-Length` header.
+
+Uploads expire after 5 minutes, but [the addon can reuse an ID for 15 minutes](https://github.com/CFC-Servers/gm_express/blob/main/lua/gm_express/sh_helpers.lua). If you get a `404` when sending the same data again, try `GM_EXPRESS_EXPIRATION=1200` and allow enough disk space for 20 minutes of uploads.
+
+In [`.env`](.env), enter times in seconds and sizes in bytes. `GM_EXPRESS_CONTAINER_MEMORY` uses Docker's size syntax (`512m`).
+
+| Setting | Default | Description |
+|---|---:|---|
+| `GM_EXPRESS_EXPIRATION` | 5 min | Time to keep a completed upload |
+| `GM_EXPRESS_TOKEN_EXPIRATION` | 24 h | Token lifetime. The addon registers once a day. |
+| `GM_EXPRESS_CLEANUP_INTERVAL` | 30 s | Time between cleanup runs |
+| `GM_EXPRESS_UPLOAD_TIMEOUT` | 5 min | Time allowed to finish an upload |
+| `GM_EXPRESS_MAX_DATA_BYTES` | 24 MiB | Maximum upload size |
+| `GM_EXPRESS_MAX_DISK_BYTES` | 5 GiB | Disk quota, including uploads in progress |
+| `GM_EXPRESS_MAX_FILES` | 4096 | Total transfers, including uploads in progress and transfers in RAM |
+| `GM_EXPRESS_BUFFER_BYTES` | 64 KiB | I/O block size |
+| `GM_EXPRESS_MAX_MEMORY_BYTES` | 64 MiB | RAM for stored data in hybrid mode |
+| `GM_EXPRESS_MEMORY_THRESHOLD` | 256 KiB | Largest upload eligible for RAM storage |
+| `GM_EXPRESS_MAX_UPLOADS` | 32 | Concurrent uploads |
+| `GM_EXPRESS_MAX_DOWNLOADS` | 128 | Concurrent downloads |
+| `GM_EXPRESS_CONTAINER_MEMORY` | 512 MiB | Docker memory limit, including the Linux page cache |
+
+## Behind a reverse proxy
+
+The service checks the connecting IP for `/v1/register` and `/v1/stats` and ignores `X-Forwarded-For`. If you allow the proxy's IP, restrict both paths at the proxy first. Otherwise, anyone who can reach the proxy can register.
+
+For nginx, put these settings in the `location` block that handles transfers. URLs contain tokens, so keep them out of access logs.
+
+```nginx
+client_max_body_size 24m;
+proxy_http_version 1.1;
+proxy_request_buffering off;
+proxy_buffering off;
+access_log off;
+```
+
+## Running without Docker
+
+Tested with Rust 1.96 on 64-bit Linux. The binary reads its settings from the environment. To use the same `.env` as Docker Compose:
+
+```sh
+cargo build --locked --release
+set -a
+. ./.env
+set +a
+ulimit -n 16384
+./target/release/gm-express-service
+```
+
+The default storage directory is `./data`. Each transfer on disk uses one file descriptor. With systemd, use `EnvironmentFile` to load `.env`, give the service user write access to `GM_EXPRESS_DATA_DIR`, and set `LimitNOFILE` high enough for both files and connections.
+
+To run the tests: `cargo test --locked`.

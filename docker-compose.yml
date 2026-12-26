@@ -2,9 +2,35 @@ services:
   app:
     container_name: express_service
     build:
-      context: ./
-      dockerfile: ./docker/Dockerfile
-    image: denoland/deno:alpine
+      context: .
+      dockerfile: docker/Dockerfile
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "${GM_EXPRESS_CONTAINER_MEMORY:-512m}"
+    ulimits:
+      nofile: 65536
     ports:
       - "${API_HOST:-0.0.0.0}:${API_PORT:-3000}:8000/tcp"
+    volumes:
+      - "${GM_EXPRESS_DATA_DIR:-transfers}:/data"
+    environment:
+      - GM_EXPRESS_ALLOWED_IPS
+      - GM_EXPRESS_STORAGE
+      - GM_EXPRESS_EXPIRATION
+      - GM_EXPRESS_TOKEN_EXPIRATION
+      - GM_EXPRESS_CLEANUP_INTERVAL
+      - GM_EXPRESS_UPLOAD_TIMEOUT
+      - GM_EXPRESS_MAX_DATA_BYTES
+      - GM_EXPRESS_MAX_DISK_BYTES
+      - GM_EXPRESS_MAX_MEMORY_BYTES
+      - GM_EXPRESS_MEMORY_THRESHOLD
+      - GM_EXPRESS_MAX_FILES
+      - GM_EXPRESS_MAX_UPLOADS
+      - GM_EXPRESS_MAX_DOWNLOADS
+      - GM_EXPRESS_BUFFER_BYTES
+
+volumes:
+  transfers:
