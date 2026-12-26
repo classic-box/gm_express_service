@@ -262,13 +262,13 @@ impl Store {
 			Some(kib * 1024)
 		};
 		let now = Instant::now();
-		let tokens = self
+		let token_pairs = self
 			.registrations
 			.lock()
 			.unwrap()
 			.iter()
 			.filter(|r| r.expires > now)
-			.count() * 2;
+			.count();
 		let transfers = self
 			.transfers
 			.lock()
@@ -278,7 +278,7 @@ impl Store {
 			.count();
 		json!({
 			"transfers": transfers,
-			"tokens": tokens,
+			"tokens": token_pairs * 2,
 			"disk_bytes": self.config.max_disk_bytes - self.disk.available_permits(),
 			"active_uploads": self.config.max_uploads - self.uploads.available_permits(),
 			"active_downloads": self.config.max_downloads - self.downloads.available_permits(),
