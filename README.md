@@ -49,13 +49,15 @@ In [`.env`](.env), enter times in seconds and sizes in bytes. `GM_EXPRESS_CONTAI
 | `GM_EXPRESS_TOKEN_EXPIRATION` | 24 h | Token lifetime. The addon registers once a day. |
 | `GM_EXPRESS_CLEANUP_INTERVAL` | 30 s | Time between cleanup runs |
 | `GM_EXPRESS_UPLOAD_TIMEOUT` | 5 min | Time allowed to finish an upload |
-| `GM_EXPRESS_MAX_DATA_BYTES` | 24 MiB | Maximum upload size |
+| `GM_EXPRESS_MAX_DATA_BYTES` | 100 MiB | Maximum upload size |
 | `GM_EXPRESS_MAX_DISK_BYTES` | 5 GiB | Disk quota, including uploads in progress |
 | `GM_EXPRESS_MAX_FILES` | 4096 | Total transfers, including uploads in progress |
 | `GM_EXPRESS_BUFFER_BYTES` | 64 KiB | I/O block size |
 | `GM_EXPRESS_MAX_UPLOADS` | 32 | Concurrent uploads |
 | `GM_EXPRESS_MAX_DOWNLOADS` | 128 | Concurrent downloads |
 | `GM_EXPRESS_CONTAINER_MEMORY` | 512 MiB | Docker memory limit, including the Linux page cache |
+
+The addon also checks `express._maxDataSize` before uploading. If you send more than 24 MiB, check the limit in your copy of `lua/gm_express/sh_init.lua`.
 
 ## Behind a reverse proxy
 
@@ -64,7 +66,7 @@ The service checks the connecting IP for `/v1/register` and `/v1/stats` and igno
 For nginx, put these settings in the `location` block that handles transfers. URLs contain tokens, so keep them out of access logs.
 
 ```nginx
-client_max_body_size 24m;
+client_max_body_size 100m;
 proxy_http_version 1.1;
 proxy_request_buffering off;
 proxy_buffering off;

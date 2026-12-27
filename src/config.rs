@@ -57,7 +57,7 @@ impl Config {
 					.map_err(|_| "GM_EXPRESS_ALLOWED_IPS must be a comma-separated list of IPs")
 			})
 			.collect::<Result<_, _>>()?;
-		let max_data_bytes = positive("GM_EXPRESS_MAX_DATA_BYTES", 24 * 1024 * 1024)?;
+		let max_data_bytes = positive("GM_EXPRESS_MAX_DATA_BYTES", 100 * 1024 * 1024)?;
 		if max_data_bytes > u32::MAX as usize {
 			return Err("GM_EXPRESS_MAX_DATA_BYTES exceeds 4294967295".into());
 		}
